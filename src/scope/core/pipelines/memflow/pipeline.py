@@ -82,12 +82,15 @@ class MemFlowPipeline(Pipeline, LoRAEnabledPipeline, VACEEnabledPipeline):
             generator_model_name=generator_model_name,
             **base_model_kwargs,
         )
+        print(f"Built + loaded base CausalWanModel in {time.time() - start:.3f}s")
 
         # Apply VACE wrapper if vace_path is configured (upfront loading)
         # This must happen before LoRA to get correct ordering: LoRA -> VACE -> Base
+        start_vace = time.time()
         generator.model = self._init_vace(
             config, generator.model, device=device, dtype=dtype
         )
+        print(f"Applied VACE wrapper + weights in {time.time() - start_vace:.3f}s")
 
         # Apply MemFlow's built-in performance LoRA using the module-targeted strategy.
         # This mirrors the original MemFlow behavior and is independent of any
@@ -142,8 +145,10 @@ class MemFlowPipeline(Pipeline, LoRAEnabledPipeline, VACEEnabledPipeline):
             tokenizer_path=tokenizer_path,
         )
         print(f"Loaded text encoder in {time.time() - start:3f}s")
-        # Move text encoder to target device but use dtype of weights
-        text_encoder = text_encoder.to(device=device)
+        # Text encoder on GPU in bf16 (cast fp8->bf16: the T5 blocks use plain nn.Linear,
+        # so fp8 weights vs bf16 activations crash). GPU keeps it fast; CPU offload was
+        # reverted because it regressed per-chunk speed on long runs.
+        text_encoder = text_encoder.to(device=device, dtype=dtype)
 
         # Load VAE using create_vae factory (supports multiple VAE types)
         vae_type = getattr(config, "vae_type", "wan")

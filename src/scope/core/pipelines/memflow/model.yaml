@@ -5,7 +5,7 @@ base_model_kwargs:
   bank_size: 3
   record_interval: 3
 generator_model_name: "generator"
-num_frame_per_block: 3
+num_frame_per_block: 2
 local_attn_size: 12
 global_sink: true
 bank_size: 3
