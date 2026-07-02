@@ -15,7 +15,7 @@ import type { LoRAConfig, LoraMergeStrategy } from "../types";
 import { useLoRAsContext } from "../contexts/LoRAsContext";
 import { useCloudStatus } from "../hooks/useCloudStatus";
 import { FilePicker } from "./ui/file-picker";
-
+import { MIDIMappable } from "./MIDIMappable";
 interface LoRAManagerProps {
   loras: LoRAConfig[];
   onLorasChange: (loras: LoRAConfig[]) => void;
@@ -33,7 +33,8 @@ export function LoRAManager({
   loraMergeStrategy = "permanent_merge",
   onOpenLoRAsSettings,
 }: LoRAManagerProps) {
-  const { loraFiles: availableLoRAs } = useLoRAsContext();
+  const { loraFiles: availableLoRAs, isLoading: isLoadingLoRAs } =
+    useLoRAsContext();
   const { isConnected: isCloudConnected } = useCloudStatus();
   const [localScales, setLocalScales] = useState<Record<string, number>>({});
 
@@ -71,11 +72,13 @@ export function LoRAManager({
       scale: 1.0,
       mergeMode: loraMergeStrategy,
     };
-    onLorasChange([...loras, newLora]);
+    const newLoras = [...loras, newLora];
+    onLorasChange(newLoras);
   };
 
   const handleRemoveLora = (id: string) => {
-    onLorasChange(loras.filter(lora => lora.id !== id));
+    const newLoras = loras.filter(lora => lora.id !== id);
+    onLorasChange(newLoras);
   };
 
   const handleLoraChange = (id: string, updates: Partial<LoRAConfig>) => {
@@ -164,6 +167,12 @@ export function LoRAManager({
                   disabled={disabled || isStreaming}
                   placeholder="Select LoRA file"
                   emptyMessage="No LoRA files found"
+                  isLoading={isLoadingLoRAs}
+                  missingTooltip={
+                    isCloudConnected
+                      ? "This LoRA isn't available on the cloud runner. Upload it to your library or pick another file — the pipeline will fail to load otherwise."
+                      : "This LoRA isn't in your local library. Install it or pick another file — the pipeline will fail to load otherwise."
+                  }
                 />
               </div>
               <Button
@@ -209,31 +218,37 @@ export function LoRAManager({
               </Select>
             </div>
 
-            <div className="flex items-center gap-2">
-              <LabelWithTooltip
-                label="Scale"
-                tooltip={getScaleAdjustmentInfo(lora).tooltipText}
-                className="text-xs text-muted-foreground w-16"
-              />
-              <div className="flex-1 min-w-0">
-                <SliderWithInput
-                  value={localScales[lora.id] ?? lora.scale}
-                  onValueChange={value => {
-                    handleLocalScaleChange(lora.id, value);
-                  }}
-                  onValueCommit={value => {
-                    handleScaleCommit(lora.id, value);
-                  }}
-                  min={-10}
-                  max={10}
-                  step={0.1}
-                  incrementAmount={0.1}
-                  disabled={getScaleAdjustmentInfo(lora).isDisabled}
-                  className="flex-1"
-                  valueFormatter={v => Math.round(v * 10) / 10}
+            <MIDIMappable
+              parameterId={`lora_scale_${lora.id}`}
+              range={{ min: -10, max: 10 }}
+              disabled={getScaleAdjustmentInfo(lora).isDisabled}
+            >
+              <div className="flex items-center gap-2">
+                <LabelWithTooltip
+                  label="Scale"
+                  tooltip={getScaleAdjustmentInfo(lora).tooltipText}
+                  className="text-xs text-muted-foreground w-16"
                 />
+                <div className="flex-1 min-w-0">
+                  <SliderWithInput
+                    value={localScales[lora.id] ?? lora.scale}
+                    onValueChange={value => {
+                      handleLocalScaleChange(lora.id, value);
+                    }}
+                    onValueCommit={value => {
+                      handleScaleCommit(lora.id, value);
+                    }}
+                    min={-10}
+                    max={10}
+                    step={0.1}
+                    incrementAmount={0.1}
+                    disabled={getScaleAdjustmentInfo(lora).isDisabled}
+                    className="flex-1"
+                    valueFormatter={v => Math.round(v * 10) / 10}
+                  />
+                </div>
               </div>
-            </div>
+            </MIDIMappable>
           </div>
         ))}
       </div>
