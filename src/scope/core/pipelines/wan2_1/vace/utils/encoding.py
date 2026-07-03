@@ -240,8 +240,11 @@ def load_and_prepare_reference_images(
     spatial_masks = []
 
     for ref_path in ref_image_paths:
-        # Load image
-        ref_img = Image.open(ref_path).convert("RGB")
+        # Accept either a filesystem path or an already-loaded PIL Image
+        # (callers such as vace_ref_images pass in-memory Images, not paths).
+        ref_img = (
+            ref_path if isinstance(ref_path, Image.Image) else Image.open(ref_path)
+        ).convert("RGB")
 
         # Convert to tensor and normalize to [-1, 1]
         ref_img = TF.to_tensor(ref_img).sub_(0.5).div_(0.5).unsqueeze(1)

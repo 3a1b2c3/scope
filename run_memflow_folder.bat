@@ -12,7 +12,7 @@ REM   run_memflow_folder.bat                                  (default: gray\2)
 REM   run_memflow_folder.bat "C:\path\to\folder"
 REM   run_memflow_folder.bat "C:\path\to\folder" a blocky robot walking, photorealistic
 REM Knobs (env):  set FPS=16   set SFSCALE=0.5   set FRAMES=16   set SCALE=1.5   set INVERTMASK=1
-REM   SCALE = VACE conditioning strength (0-2, default 1.0; higher = follows control tighter)
+REM   SCALE = VACE conditioning strength (0-2, default 0.7; higher = follows control tighter)
 REM   INVERTMASK=1 flips mask polarity (for masks using black=edit / white=keep)
 REM Output: out\memflow_<foldername>_sf<scale>.mp4
 REM ==========================================================================
@@ -27,14 +27,17 @@ REM Windows: force single-threaded inductor compile. Parallel compile workers ea
 REM re-load torch and can DEADLOCK on the first-chunk max-autotune benchmark (GPU
 REM pinned ~100%% but no progress). Single-threaded is slightly slower once, then cached.
 if not defined TORCHINDUCTOR_COMPILE_THREADS set "TORCHINDUCTOR_COMPILE_THREADS=1"
-if not defined SCALE set "SCALE=1.0"
+if not defined SCALE set "SCALE=0.7"
 if not defined FRAMES set "FRAMES=16"
-set "HEIGHT=480"
-set "WIDTH=832"
-if not defined SFSCALE set "SFSCALE=0"
+if not defined HEIGHT set "HEIGHT=480"
+if not defined WIDTH set "WIDTH=832"
+if not defined SFSCALE set "SFSCALE=0.5"
 if not defined FPS set "FPS=16"
 if not defined MAXCHUNKS set "MAXCHUNKS=0"
-if not defined REFEVERY set "REFEVERY=0"
+if not defined REFEVERY set "REFEVERY=1"
+REM CONTROLMODE=raw (feed video frames) or pose (video is a pre-made pose skeleton)
+if not defined CONTROLMODE set "CONTROLMODE=raw"
+REM SFLORA: path to a Self-Forcing DMD LoRA to stack (only applied when SFSCALE>0)
 REM GENMODULE = runner module; swap to ..._swapbase to use --generator (alt base.pt)
 if not defined GENMODULE set "GENMODULE=scope.core.pipelines.memflow.run_memflow_vace_v2v"
 
@@ -80,6 +83,9 @@ if defined GENERATOR set "GENARG=--generator "%GENERATOR%""
 REM NOLORA=1 -> skip the MemFlow diffusion LoRA (pure alternate-base A/B); _swapbase only
 set "NOLORAARG="
 if defined NOLORA set "NOLORAARG=--no_lora"
+REM SFLORA = alternate Self-Forcing LoRA path (only used when SFSCALE>0)
+set "SFLORAARG="
+if defined SFLORA set "SFLORAARG=--sf_lora "%SFLORA%""
 
 for %%I in ("%FOLDER%") do set "NAME=%%~nxI"
 REM OUTNAME=<label> overrides the output basename (e.g. cap_manga instead of cap)
@@ -106,4 +112,4 @@ echo   prompt   : !PROMPT!
 echo   size     : %FRAMES%f/chunk  %HEIGHT%x%WIDTH%   fps: %FPS%   sf_scale: %SFSCALE%
 echo   output   : !OUT!
 echo ============================================================
-"%SCOPE%\.venv\Scripts\python.exe" -m %GENMODULE% --video "!VIDEO!" !MASKARG! !INVARG! !GENARG! !NOLORAARG! --ref_image "!REF!" --prompt "!PROMPT!" --control raw --scale %SCALE% --frames %FRAMES% --height %HEIGHT% --width %WIDTH% --fps %FPS% --max_chunks %MAXCHUNKS% --ref_every %REFEVERY% --sf_scale %SFSCALE% --out "!OUT!"
+"%SCOPE%\.venv\Scripts\python.exe" -m %GENMODULE% --video "!VIDEO!" !MASKARG! !INVARG! !GENARG! !NOLORAARG! --ref_image "!REF!" --prompt "!PROMPT!" --control %CONTROLMODE% !SFLORAARG! --scale %SCALE% --frames %FRAMES% --height %HEIGHT% --width %WIDTH% --fps %FPS% --max_chunks %MAXCHUNKS% --ref_every %REFEVERY% --sf_scale %SFSCALE% --out "!OUT!"

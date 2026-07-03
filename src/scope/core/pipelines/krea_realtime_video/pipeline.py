@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 from typing import TYPE_CHECKING
 
@@ -137,6 +138,26 @@ class KreaRealtimeVideoPipeline(Pipeline, LoRAEnabledPipeline, VACEEnabledPipeli
             )
 
             print(f"Quantized diffusion model to fp8 in {time.time() - start:.3f}s")
+        elif os.environ.get("SCOPE_KREA_CPU_OFFLOAD"):
+            # bf16 + per-block CPU offload: stream each transformer block's WEIGHTS
+            # to GPU just-in-time (execution stays on GPU so sage/flex attention work),
+            # keeping the ~28GB DiT resident in CPU RAM. Fits 14B on a 32GB card without
+            # fp8 (avoids the torchao Windows block_size bug). Slow but functional.
+            # KV cache is an external dict (not block state), so it stays GPU-resident.
+            from accelerate import cpu_offload
+
+            generator = generator.to(dtype=dtype)  # bf16, still on CPU
+            gm = generator.model
+            for blk in gm.blocks:
+                cpu_offload(blk, execution_device=device)
+            # Move every real (non-meta) param/buffer to GPU while leaving the
+            # hook-offloaded block tensors on the meta device untouched. The
+            # offloaded blocks are reachable under BOTH gm.blocks and
+            # gm.causal_wan_model.blocks (the VACE wrapper shares one ModuleList),
+            # so a name-based skip misses them; a plain gm.to(device) then dies
+            # copying out of their meta tensors. Guarding per-tensor avoids it.
+            gm._apply(lambda t: t if t.is_meta else t.to(device))
+            print(f"CPU-offload: {len(gm.blocks)} DiT blocks streamed from RAM (bf16)")
         else:
             generator = generator.to(device=device, dtype=dtype)
 

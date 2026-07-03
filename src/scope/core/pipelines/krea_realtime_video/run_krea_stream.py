@@ -22,6 +22,9 @@ from pathlib import Path
 
 # Windows: single-threaded inductor compile + persistent cache (see memflow runners).
 os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
+# 14B fp8 quant spikes VRAM (holds bf16 + fp8 transiently); expandable_segments cuts
+# fragmentation so the ~32GB card doesn't OOM by a couple hundred MB during quantize.
+os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")  # torch 2.9 renamed from PYTORCH_CUDA_ALLOC_CONF
 
 import numpy as np
 import torch
@@ -36,7 +39,7 @@ from ..video import load_video
 
 
 def build_config(height: int, width: int, generator: str, vace: str,
-                 text_encoder: str, tokenizer: str, vae: str) -> OmegaConf:
+                 text_encoder: str, tokenizer: str, vae: str, vae_type: str) -> OmegaConf:
     script_dir = Path(__file__).parent
     return OmegaConf.create({
         "model_dir": str(get_models_dir()),
@@ -45,6 +48,7 @@ def build_config(height: int, width: int, generator: str, vace: str,
         "text_encoder_path": text_encoder,
         "tokenizer_path": tokenizer,
         "vae_path": vae,
+        "vae_type": vae_type,
         "model_config": OmegaConf.load(script_dir / "model.yaml"),
         "height": height,
         "width": width,
@@ -69,20 +73,28 @@ def main() -> None:
     ap.add_argument("--max_chunks", type=int, default=0, help="0 = whole control video")
     ap.add_argument("--reref", type=int, default=4, help="re-inject --ref every N chunks (0 = chunk 0 only)")
     ap.add_argument("--quant", default="fp8", choices=["fp8", "none"], help="14B needs fp8 to fit 32GB")
-    # Model paths -- fill after download; defaults are best-guess artifact dir names.
-    ap.add_argument("--generator", default=str(get_model_file_path("Krea-Realtime-Video-14B/model.safetensors")))
-    ap.add_argument("--vace", default=str(get_model_file_path("Wan2.1-VACE-14B/diffusion_pytorch_model.safetensors")))
+    ap.add_argument("--offload", action="store_true",
+                    help="bf16 + per-block CPU offload (stream DiT from RAM). Fits 14B on 32GB "
+                         "without fp8 (dodges the torchao Windows bug). Slow but streaming. Forces --quant none.")
+    # Model paths -- actual downloaded locations (download_krea.bat layout).
+    ap.add_argument("--generator", default=str(get_model_file_path("krea-realtime-video/krea-realtime-video-14b.safetensors")))
+    ap.add_argument("--vace", default=str(get_model_file_path("WanVideo_comfy/Wan2_1-VACE_module_14B_bf16.safetensors")))
     ap.add_argument("--text_encoder", default=str(get_model_file_path("WanVideo_comfy/umt5-xxl-enc-fp8_e4m3fn.safetensors")))
     ap.add_argument("--tokenizer", default=str(get_model_file_path("Wan2.1-T2V-1.3B/google/umt5-xxl")))
-    ap.add_argument("--vae", default=str(get_model_file_path("LightVAE/lightvae.safetensors")))
+    ap.add_argument("--vae", default=str(get_model_file_path("Autoencoders/lightvaew2_1.pth")))
+    ap.add_argument("--vae_type", default="lightvae", choices=["wan", "lightvae", "tae", "lighttae"],
+                    help="VAE architecture; must match --vae checkpoint (default lightvae = lightvaew2_1.pth)")
     ap.add_argument("--out", default=str(Path(__file__).parents[5] / "out" / "krea_stream.mp4"))
     args = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     cfg = build_config(args.height, args.width, args.generator, args.vace,
-                       args.text_encoder, args.tokenizer, args.vae)
-    quant = Quantization.FP8 if args.quant == "fp8" else None
+                       args.text_encoder, args.tokenizer, args.vae, args.vae_type)
+    if args.offload:
+        os.environ["SCOPE_KREA_CPU_OFFLOAD"] = "1"  # read in pipeline __init__
+        args.quant = "none"
+    quant = Quantization.FP8_E4M3FN if args.quant == "fp8" else None
 
     print(f"Krea Realtime (Wan2.1-14B SF) | {args.height}x{args.width} | quant={args.quant}")
     pipe = KreaRealtimeVideoPipeline(cfg, quantization=quant, device=device)
